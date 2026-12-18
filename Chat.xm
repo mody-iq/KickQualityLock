@@ -1,13 +1,54 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <UIKit/UIGestureRecognizerSubclass.h>
 #import <objc/runtime.h>
+
+@interface KQCFakeTouch : UITouch
+@property (nonatomic, weak) UIView *kqView;
+@property (nonatomic, assign) CGPoint kqPoint;
+@property (nonatomic, assign) UITouchPhase kqPhase;
+@property (nonatomic, assign) NSTimeInterval kqTime;
+@end
+
+@implementation KQCFakeTouch
+- (UIView *)view { return self.kqView; }
+- (UIWindow *)window { return self.kqView.window; }
+- (CGPoint)locationInView:(UIView *)v {
+    if (!v) return self.kqPoint;
+    return [v convertPoint:self.kqPoint fromView:nil];
+}
+- (CGPoint)previousLocationInView:(UIView *)v {
+    if (!v) return self.kqPoint;
+    return [v convertPoint:self.kqPoint fromView:nil];
+}
+- (CGPoint)preciseLocationInView:(UIView *)v {
+    if (!v) return self.kqPoint;
+    return [v convertPoint:self.kqPoint fromView:nil];
+}
+- (CGPoint)precisePreviousLocationInView:(UIView *)v {
+    if (!v) return self.kqPoint;
+    return [v convertPoint:self.kqPoint fromView:nil];
+}
+- (UITouchPhase)phase { return self.kqPhase; }
+- (NSTimeInterval)timestamp { return self.kqTime; }
+- (NSUInteger)tapCount { return 1; }
+- (UITouchType)type { return UITouchTypeDirect; }
+- (CGFloat)force { return 0.0; }
+- (CGFloat)maximumPossibleForce { return 1.0; }
+- (CGFloat)majorRadius { return 1.0; }
+- (CGFloat)majorRadiusTolerance { return 0.0; }
+- (CGFloat)altitudeAngle { return 0.0; }
+- (CGFloat)azimuthAngleInView:(UIView *)v { return 0.0; }
+@end
 
 static UIButton *gProbeBtn = nil;
 static UIButton *gFillBtn = nil;
 static UIButton *gTapBtn = nil;
+static UIButton *gRetBtn = nil;
 static UILabel *gReport = nil;
 static id gChatHelper = nil;
 static NSInteger gReportToken = 0;
+static KQCFakeTouch *gKeepTouch = nil;
 
 static UIWindow *KQCKeyWindow(void) {
     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
@@ -21,7 +62,7 @@ static UIWindow *KQCKeyWindow(void) {
 }
 
 static BOOL KQCIsOurs(UIView *v) {
-    return v == gProbeBtn || v == gFillBtn || v == gTapBtn || v == gReport;
+    return v == gProbeBtn || v == gFillBtn || v == gTapBtn || v == gRetBtn || v == gReport;
 }
 
 static void KQCCollect(UIView *v, int depth, NSMutableArray *inputs, NSMutableArray *acc) {
@@ -109,6 +150,20 @@ static UIView *KQCPickSend(NSArray *acc, UIView *input, NSString **how) {
     return best;
 }
 
+static UIGestureRecognizer *KQCFindTouchHandler(UIView *start) {
+    UIView *v = start;
+    int guard = 0;
+    while (v && guard < 120) {
+        for (UIGestureRecognizer *g in v.gestureRecognizers) {
+            NSString *n = [NSString stringWithUTF8String:class_getName([g class])];
+            if ([n containsString:@"TouchHandler"]) return g;
+        }
+        v = v.superview;
+        guard++;
+    }
+    return nil;
+}
+
 static void KQCShowReport(NSString *text) {
     UIWindow *win = KQCKeyWindow();
     if (!win) return;
@@ -144,6 +199,7 @@ static void KQCShowReport(NSString *text) {
 - (void)onProbe:(UIButton *)sender;
 - (void)onFill:(UIButton *)sender;
 - (void)onTapSend:(UIButton *)sender;
+- (void)onReturn:(UIButton *)sender;
 @end
 
 @implementation KQCChatHelper
@@ -156,43 +212,22 @@ static void KQCShowReport(NSString *text) {
         NSMutableArray *acc = [NSMutableArray array];
         KQCCollect(win, 0, inputs, acc);
 
-        NSMutableString *out = [NSMutableString stringWithString:@"KQC probe"];
-        [out appendFormat:@"\ninputs: %lu  accessible: %lu", (unsigned long)inputs.count, (unsigned long)acc.count];
-
-        NSUInteger shown = 0;
-        for (UIView *v in inputs) {
-            if (shown >= 3) break;
-            NSString *t = KQCText(v);
-            id del = nil;
-            if ([v isKindOfClass:[UITextField class]]) del = ((UITextField *)v).delegate;
-            if ([v isKindOfClass:[UITextView class]]) del = ((UITextView *)v).delegate;
-            [out appendFormat:@"\nIN %@\n  delegate: %s  textLen: %lu  focus: %d  win: %d",
-                KQCDescribe(v),
-                del ? class_getName([del class]) : "nil",
-                (unsigned long)t.length, (int)[v isFirstResponder], (int)(v.window != nil)];
-            shown++;
-        }
-
+        NSMutableString *out = [NSMutableString stringWithString:@"KQC probe v2"];
         UIView *input = KQCFindInput(inputs);
         NSString *how = nil;
         UIView *send = KQCPickSend(acc, input, &how);
+        if (input) [out appendFormat:@"\nIN %@", KQCDescribe(input)];
         if (send) {
             [out appendFormat:@"\nSEND(%@): %@", how, KQCDescribe(send)];
+            UIGestureRecognizer *h = KQCFindTouchHandler(send);
+            [out appendFormat:@"\ntouch handler: %s",
+                h ? class_getName([h class]) : "NOT FOUND"];
+            if (h) {
+                [out appendFormat:@"\nhandler enabled: %d  state: %ld",
+                    (int)h.enabled, (long)h.state];
+            }
         } else {
             [out appendString:@"\nSEND: not found"];
-        }
-
-        if (input) {
-            CGRect ir = [input convertRect:input.bounds toView:nil];
-            [out appendString:@"\nnear input:"];
-            NSUInteger n = 0;
-            for (UIView *a in acc) {
-                if (n >= 8) break;
-                CGRect r = [a convertRect:a.bounds toView:nil];
-                if (fabs(CGRectGetMidY(r) - CGRectGetMidY(ir)) > 60.0) continue;
-                [out appendFormat:@"\n  %@", KQCDescribe(a)];
-                n++;
-            }
         }
         KQCShowReport(out);
     } @catch (NSException *e) {
@@ -226,8 +261,8 @@ static void KQCShowReport(NSString *text) {
             [tf sendActionsForControlEvents:UIControlEventEditingChanged];
             [[NSNotificationCenter defaultCenter] postNotificationName:UITextFieldTextDidChangeNotification object:tf];
         }
-        KQCShowReport([NSString stringWithFormat:@"KQC fill done\n%@\ntextLen now: %lu",
-            KQCDescribe(input), (unsigned long)KQCText(input).length]);
+        KQCShowReport([NSString stringWithFormat:@"KQC fill done, textLen now: %lu",
+            (unsigned long)KQCText(input).length]);
     } @catch (NSException *e) {
         KQCShowReport([NSString stringWithFormat:@"KQC fill error: %@", e]);
     }
@@ -247,16 +282,73 @@ static void KQCShowReport(NSString *text) {
             KQCShowReport(@"KQC tap: send element not found");
             return;
         }
+        UIGestureRecognizer *h = KQCFindTouchHandler(send);
+        if (!h) {
+            KQCShowReport(@"KQC tap: touch handler NOT FOUND");
+            return;
+        }
         NSUInteger before = KQCText(input).length;
-        BOOL ok = [send accessibilityActivate];
-        NSString *desc = KQCDescribe(send);
+
+        CGRect r = [send convertRect:send.bounds toView:nil];
+        CGPoint p = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+        KQCFakeTouch *t = [[KQCFakeTouch alloc] performSelector:@selector(init)];
+        gKeepTouch = t;
+        t.kqView = send;
+        t.kqPoint = p;
+        t.kqPhase = UITouchPhaseBegan;
+        t.kqTime = [[NSProcessInfo processInfo] systemUptime];
+        NSSet *set = [NSSet setWithObject:t];
+        [h touchesBegan:set withEvent:nil];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            @try {
+                t.kqPhase = UITouchPhaseEnded;
+                t.kqTime = [[NSProcessInfo processInfo] systemUptime];
+                [h touchesEnded:set withEvent:nil];
+            } @catch (NSException *e) {
+                KQCShowReport([NSString stringWithFormat:@"KQC tap end error: %@", e]);
+            }
+        });
+
+        NSString *hname = [NSString stringWithUTF8String:class_getName([h class])];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             NSUInteger after = input ? KQCText(input).length : 0;
-            KQCShowReport([NSString stringWithFormat:@"KQC tap (%@)\n%@\nactivate returned: %d\ntext len before: %lu after: %lu",
-                how, desc, (int)ok, (unsigned long)before, (unsigned long)after]);
+            KQCShowReport([NSString stringWithFormat:@"KQC tap (touch)\nhandler: %@\ntext len before: %lu after: %lu",
+                hname, (unsigned long)before, (unsigned long)after]);
         });
     } @catch (NSException *e) {
         KQCShowReport([NSString stringWithFormat:@"KQC tap error: %@", e]);
+    }
+}
+
+- (void)onReturn:(UIButton *)sender {
+    @try {
+        UIWindow *win = KQCKeyWindow();
+        if (!win) return;
+        NSMutableArray *inputs = [NSMutableArray array];
+        NSMutableArray *acc = [NSMutableArray array];
+        KQCCollect(win, 0, inputs, acc);
+        UIView *input = KQCFindInput(inputs);
+        if (![input isKindOfClass:[UITextView class]]) {
+            KQCShowReport(@"KQC ret: input is not UITextView");
+            return;
+        }
+        UITextView *tv = (UITextView *)input;
+        id<UITextViewDelegate> d = tv.delegate;
+        SEL sel = @selector(textView:shouldChangeTextInRange:replacementText:);
+        if (![d respondsToSelector:sel]) {
+            KQCShowReport(@"KQC ret: delegate has no shouldChange");
+            return;
+        }
+        NSUInteger before = tv.text.length;
+        NSRange rg = NSMakeRange(before, 0);
+        BOOL allowed = [d textView:tv shouldChangeTextInRange:rg replacementText:@"\n"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            KQCShowReport([NSString stringWithFormat:@"KQC ret\nshouldChange returned: %d\n(0 = handled/submit, 1 = plain newline)\ntext len before: %lu after: %lu",
+                (int)allowed, (unsigned long)before, (unsigned long)tv.text.length]);
+        });
+    } @catch (NSException *e) {
+        KQCShowReport([NSString stringWithFormat:@"KQC ret error: %@", e]);
     }
 }
 
@@ -285,7 +377,8 @@ static void KQCTick(void) {
         if (!gProbeBtn) gProbeBtn = KQCMakeButton(@"PROBE", 308.0, @selector(onProbe:));
         if (!gFillBtn) gFillBtn = KQCMakeButton(@"FILL", 338.0, @selector(onFill:));
         if (!gTapBtn) gTapBtn = KQCMakeButton(@"TAP", 368.0, @selector(onTapSend:));
-        NSArray *btns = @[gProbeBtn, gFillBtn, gTapBtn];
+        if (!gRetBtn) gRetBtn = KQCMakeButton(@"RET", 398.0, @selector(onReturn:));
+        NSArray *btns = @[gProbeBtn, gFillBtn, gTapBtn, gRetBtn];
         for (UIButton *b in btns) {
             if (b.superview != win) {
                 [b removeFromSuperview];
