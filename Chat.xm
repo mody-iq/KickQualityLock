@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 @interface KQCFakeTouch : UITouch
 @property (nonatomic, weak) UIView *kqView;
@@ -291,20 +292,23 @@ static void KQCShowReport(NSString *text) {
 
         CGRect r = [send convertRect:send.bounds toView:nil];
         CGPoint p = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
-        KQCFakeTouch *t = [[KQCFakeTouch alloc] performSelector:@selector(init)];
+        id raw = ((id (*)(id, SEL))objc_msgSend)([KQCFakeTouch alloc], sel_registerName("init"));
+        KQCFakeTouch *t = (KQCFakeTouch *)raw;
         gKeepTouch = t;
         t.kqView = send;
         t.kqPoint = p;
         t.kqPhase = UITouchPhaseBegan;
         t.kqTime = [[NSProcessInfo processInfo] systemUptime];
         NSSet *set = [NSSet setWithObject:t];
-        [h touchesBegan:set withEvent:nil];
+        UIEvent *noEvent = nil;
+        [h touchesBegan:set withEvent:noEvent];
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             @try {
                 t.kqPhase = UITouchPhaseEnded;
                 t.kqTime = [[NSProcessInfo processInfo] systemUptime];
-                [h touchesEnded:set withEvent:nil];
+                UIEvent *noEvent2 = nil;
+                [h touchesEnded:set withEvent:noEvent2];
             } @catch (NSException *e) {
                 KQCShowReport([NSString stringWithFormat:@"KQC tap end error: %@", e]);
             }
