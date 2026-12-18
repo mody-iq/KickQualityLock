@@ -7,6 +7,8 @@
 #define KQC_MAX_SENDS 60
 
 static NSString *const kKQCIntervalKey = @"KQCIntervalIndex";
+static NSString *const kKQCPosAutoKey = @"KQCPosAuto";
+static NSString *const kKQCPosIntKey = @"KQCPosInterval";
 static const double kKQCIntervals[4] = {3.0, 4.0, 5.0, 10.0};
 static NSString *const kKQCIntervalTitles[4] = {@"3s", @"4s", @"5s", @"10s"};
 
@@ -75,6 +77,16 @@ static UIWindow *KQCKeyWindow(void) {
 
 static BOOL KQCIsOurs(UIView *v) {
     return v == gAutoBtn || v == gIntBtn || v == gToast;
+}
+
+static void KQCClampCenter(UIView *v, UIView *sup) {
+    if (!v || !sup) return;
+    CGFloat hw = v.bounds.size.width / 2.0;
+    CGFloat hh = v.bounds.size.height / 2.0;
+    CGPoint c = v.center;
+    c.x = MAX(hw, MIN(sup.bounds.size.width - hw, c.x));
+    c.y = MAX(hh + 40.0, MIN(sup.bounds.size.height - hh, c.y));
+    v.center = c;
 }
 
 static void KQCCollect(UIView *v, int depth, NSMutableArray *inputs, NSMutableArray *acc) {
@@ -360,6 +372,7 @@ static void KQCStartAuto(void) {
 @interface KQCChatHelper : NSObject
 - (void)onAuto:(UIButton *)sender;
 - (void)onInterval:(UIButton *)sender;
+- (void)onPan:(UIPanGestureRecognizer *)pan;
 @end
 
 @implementation KQCChatHelper
@@ -379,9 +392,23 @@ static void KQCStartAuto(void) {
     if (gAutoOn) KQCSchedule();
 }
 
+- (void)onPan:(UIPanGestureRecognizer *)pan {
+    UIView *v = pan.view;
+    UIView *sup = v.superview;
+    if (!v || !sup) return;
+    CGPoint t = [pan translationInView:sup];
+    v.center = CGPointMake(v.center.x + t.x, v.center.y + t.y);
+    KQCClampCenter(v, sup);
+    [pan setTranslation:CGPointZero inView:sup];
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        NSString *key = (v == gAutoBtn) ? kKQCPosAutoKey : kKQCPosIntKey;
+        [[NSUserDefaults standardUserDefaults] setObject:NSStringFromCGPoint(v.center) forKey:key];
+    }
+}
+
 @end
 
-static UIButton *KQCMakeButton(NSString *title, CGFloat y, SEL sel) {
+static UIButton *KQCMakeButton(NSString *title, CGFloat y, SEL sel, NSString *posKey) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.frame = CGRectMake(8.0, y, 56.0, 26.0);
     b.titleLabel.font = [UIFont boldSystemFontOfSize:10.0];
@@ -393,6 +420,12 @@ static UIButton *KQCMakeButton(NSString *title, CGFloat y, SEL sel) {
     b.layer.borderColor = [UIColor orangeColor].CGColor;
     b.clipsToBounds = YES;
     [b addTarget:gChatHelper action:sel forControlEvents:UIControlEventTouchUpInside];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:gChatHelper action:@selector(onPan:)];
+    [b addGestureRecognizer:pan];
+    NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:posKey];
+    if (saved.length > 0) {
+        b.center = CGPointFromString(saved);
+    }
     return b;
 }
 
@@ -401,13 +434,14 @@ static void KQCTick(void) {
         UIWindow *win = KQCKeyWindow();
         if (!win) return;
         if (!gChatHelper) gChatHelper = [[KQCChatHelper alloc] init];
-        if (!gAutoBtn) gAutoBtn = KQCMakeButton(@"START", 308.0, @selector(onAuto:));
-        if (!gIntBtn) gIntBtn = KQCMakeButton(@"4s", 338.0, @selector(onInterval:));
+        if (!gAutoBtn) gAutoBtn = KQCMakeButton(@"START", 308.0, @selector(onAuto:), kKQCPosAutoKey);
+        if (!gIntBtn) gIntBtn = KQCMakeButton(@"4s", 338.0, @selector(onInterval:), kKQCPosIntKey);
         NSArray *btns = @[gAutoBtn, gIntBtn];
         for (UIButton *b in btns) {
             if (b.superview != win) {
                 [b removeFromSuperview];
                 [win addSubview:b];
+                KQCClampCenter(b, win);
             }
             [win bringSubviewToFront:b];
         }
