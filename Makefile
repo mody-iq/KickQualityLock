@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = KickQualityLock
 
-KickQualityLock_FILES = Tweak.xm Chat.xm
+KickQualityLock_FILES = Tweak.xm
 KickQualityLock_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 KickQualityLock_FRAMEWORKS = UIKit AVFoundation
 
